@@ -1,0 +1,105 @@
+version: "3.9"
+
+services:
+  # ── API ────────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.api
+      target: builder
+    command: pnpm --filter @skillbuilders/api dev
+    env_file: ../../.env
+    environment:
+      NODE_ENV: development
+      PORT: "3001"
+    ports:
+      - "3001:3001"
+    volumes:
+      - ../../packages:/app/packages
+      - ../../apps/api:/app/apps/api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - skillbuilders
+
+  # ── Web ────────────────────────────────────────────────────────────────────
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+      target: builder
+    command: pnpm --filter @skillbuilders/web dev
+    env_file: ../../.env
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      NEXT_PUBLIC_API_URL: "http://localhost:3001"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../../packages:/app/packages
+      - ../../apps/web:/app/apps/web
+    depends_on:
+      - api
+    networks:
+      - skillbuilders
+
+  # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: skillbuilders
+      POSTGRES_USER: skillbuilders
+      POSTGRES_PASSWORD: devpassword
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skillbuilders"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - skillbuilders
+
+  # ── Redis ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    command: redis-server --requirepass devpassword --loglevel warning
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "devpassword", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - skillbuilders
+
+  # ── Meilisearch ────────────────────────────────────────────────────────────
+  meilisearch:
+    image: getmeili/meilisearch:v1.12
+    environment:
+      MEILI_MASTER_KEY: devmasterkey
+      MEILI_ENV: development
+    ports:
+      - "7700:7700"
+    volumes:
+      - meilisearch_data:/meili_data
+    networks:
+      - skillbuilders
+
+volumes:
+  postgres_data:
+  redis_data:
+  meilisearch_data:
+
+networks:
+  skillbuilders:
+    driver: bridge

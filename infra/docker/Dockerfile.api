@@ -1,0 +1,49 @@
+# ── Stage 1: Build ────────────────────────────────────────────────────────────
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+
+# Install pnpm
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+
+# Copy workspace manifests first for layer caching
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY packages/core/package.json packages/core/
+COPY packages/security/package.json packages/security/
+COPY packages/ai/package.json packages/ai/
+COPY apps/api/package.json apps/api/
+
+RUN pnpm install --frozen-lockfile --prod=false
+
+# Copy source
+COPY packages/ packages/
+COPY apps/api/ apps/api/
+COPY tsconfig.base.json ./
+
+# Build packages in dependency order
+RUN pnpm --filter @skillbuilders/core build && \
+    pnpm --filter @skillbuilders/security build && \
+    pnpm --filter @skillbuilders/ai build && \
+    pnpm --filter @skillbuilders/api build
+
+# Prune dev dependencies
+RUN pnpm deploy --filter @skillbuilders/api --prod /app/deploy
+
+# ── Stage 2: Runtime (distroless) ─────────────────────────────────────────────
+FROM gcr.io/distroless/nodejs22-debian12:nonroot
+
+WORKDIR /app
+
+# Copy built artifacts and prod deps from builder
+COPY --from=builder /app/deploy/node_modules ./node_modules
+COPY --from=builder /app/apps/api/dist ./dist
+COPY --from=builder /app/packages/core/dist ./node_modules/@skillbuilders/core/dist
+COPY --from=builder /app/packages/security/dist ./node_modules/@skillbuilders/security/dist
+COPY --from=builder /app/packages/ai/dist ./node_modules/@skillbuilders/ai/dist
+
+# Run as non-root (distroless nonroot = UID 65532)
+USER nonroot
+
+EXPOSE 3001
+
+CMD ["dist/index.js"]
